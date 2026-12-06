@@ -1,9 +1,7 @@
 # Shoppinglist
 
-Familjens gemensamma inköpslista, en webbapp som körs på GitHub Pages och synkar
-via Supabase.
+Inköpslista per affär, med en gemensam lista som delas via Supabase och en personlig som stannar på telefonen.
 
-Alexa-skillen **Gustaf**, som lägger till varor på listan med rösten, har flyttat
-till repot `KarmaDonkey/HomeAutomation` (mappen `gustaf/`), tillsammans med
-resten av hemautomationen. Den skriver fortfarande till samma Supabase-databas
-som appen.
+Del av [Familjeappar](https://karmadonkey.github.io/Familjeappar/). Ligger på https://karmadonkey.github.io/Shoppinglist/ via GitHub Pages.
+
+Inför en ny chatt om projektet: se [PROJEKT.md](PROJEKT.md).
