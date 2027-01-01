@@ -2005,10 +2005,13 @@
     if (payload.barcodes) lists.shared.barcodes = Object.assign({}, lists.shared.barcodes, payload.barcodes);
     migrateStores(lists.shared.activeTrip.stores);
     lists.shared.archive.forEach(function (trip) { migrateStores(trip.stores); });
+    var pruned = pruneArchive();
     if (activeListKey === 'shared') state = lists.shared.activeTrip.stores;
     persistLists();
     render();
     applyingRemote = false;
+    // Old trips came from another device or Gustaf: remove them there too.
+    if (pruned) scheduleSync();
   }
 
   /* The lists table can't be read or written directly: everything goes
