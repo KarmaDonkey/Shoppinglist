@@ -1,6 +1,6 @@
-# Supabase pauses free projects after 7 days without activity. This reads
-# one row from the shared list every fifth day (changes nothing) so the
-# project counts as active even when nobody shops for a while.
+# Supabase pauses free projects after 7 days without activity. This makes
+# one harmless read every fifth day (changes nothing) so the project counts
+# as active even when nobody shops for a while.
 name: Supabase keepalive
 
 on:
@@ -24,9 +24,11 @@ jobs:
             echo "::error::Add the SUPABASE_URL and SUPABASE_ANON_KEY secrets (Settings > Secrets and variables > Actions)."
             exit 1
           fi
-          status=$(curl -sS -o out.json -w '%{http_code}' \
-            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
-            "${URL%/}/rest/v1/lists?select=id&limit=1")
+          # The table itself is locked; asking get_list for a code that
+          # doesn't exist returns null and still counts as activity.
+          status=$(curl -sS -o out.json -w '%{http_code}' -X POST \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+            -d '{"code":"keepalive"}' "${URL%/}/rest/v1/rpc/get_list")
           echo "HTTP $status"
           if [ "$status" != "200" ]; then
             cat out.json; echo

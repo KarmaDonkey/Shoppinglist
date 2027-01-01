@@ -629,9 +629,9 @@
       Gäller bara fliken "Gemensam" – "Personlig" stannar alltid bara på den här enheten.
       Kräver ett gratis <strong>Supabase</strong>-projekt (supabase.com). Skapa ett projekt,
       kör detta i SQL-editorn där en gång:<br>
-      <span class="mono" style="font-size:11px;">create table lists (id text primary key, data jsonb not null default '{}', updated_at timestamptz not null default now()); alter table lists enable row level security; create policy "public" on lists for all using (true) with check (true); grant usage on schema public to anon; grant select, insert, update, delete on table public.lists to anon; alter publication supabase_realtime add table lists;</span><br>
-      Om du redan skapat tabellen och får felet "permission denied for table lists": kör bara de två
-      <span class="mono" style="font-size:11px;">grant</span>-raderna ovan separat, ingen anledning att göra om resten.<br>
+      <span class="mono" style="font-size:11px;">create table lists (id text primary key, data jsonb not null default '{}', updated_at timestamptz not null default now()); alter table lists enable row level security; create function public.get_list(code text) returns jsonb language sql stable security definer set search_path = public as $$ select data from lists where id = code $$; create function public.save_list(code text, new_data jsonb) returns void language plpgsql security definer set search_path = public as $$ begin if length(code) &lt; 24 and not exists (select 1 from lists where id = code) then raise exception 'Delningskoden är för kort'; end if; insert into lists (id, data, updated_at) values (code, new_data, now()) on conflict (id) do update set data = excluded.data, updated_at = now(); end $$; revoke all on function public.get_list(text) from public; revoke all on function public.save_list(text, jsonb) from public; grant execute on function public.get_list(text) to anon; grant execute on function public.save_list(text, jsonb) to anon;</span><br>
+      Tabellen går inte att läsa direkt – bara via de två funktionerna, och bara med rätt
+      delningskod. Delningskoden fungerar alltså som lösenord: använd knappen "Slumpa".<br>
       Klistra sedan in Project URL och anon key från projektets API-inställningar nedan, och
       använd samma delningskod på båda enheterna.
     </p>
@@ -665,6 +665,9 @@
       <a href="#" id="syncDashboardLink" class="btn-secondary" target="_blank" rel="noopener" style="display:none;">Öppna Supabase-dashboard</a>
     </div>
     <div class="sync-status mono" id="syncStatus">Ej ansluten.</div>
+    <div class="sync-actions" id="syncUpgradeRow" style="display:none;">
+      <button type="button" id="syncUpgradeBtn" class="btn-primary">Byt till säker delningskod</button>
+    </div>
 
     <div class="members-section">
       <label>Har använt den gemensamma listan</label>
@@ -703,7 +706,7 @@
     <button type="submit">Lägg till</button>
   </form>
 
-  <div class="app-version mono">Shoppinglista v1.23</div>
+  <div class="app-version mono">Shoppinglista v1.24</div>
 </div>
 
 <script>
@@ -997,6 +1000,7 @@
   migrateStores(lists.personal.stores);
   if (!Array.isArray(lists.shared.members)) lists.shared.members = [];
   if (!lists.shared.barcodes || typeof lists.shared.barcodes !== 'object') lists.shared.barcodes = {};
+  if (pruneArchive()) persistLists();
   if (!lists.shared.activeTrip.date) lists.shared.activeTrip.date = todayStr();
 
   var activeListKey = loadActiveListKey();
@@ -1019,6 +1023,20 @@
   function archiveCurrentTrip() {
     var trip = lists.shared.activeTrip;
     lists.shared.archive.unshift({ id: trip.id, date: trip.date, archivedAt: Date.now(), stores: trip.stores });
+    pruneArchive();
+  }
+
+  // Archived trips older than STORE_HISTORY_MONTHS are deleted: nothing
+  // uses them (Topp 10 and suggestions look back that far), and less
+  // stored history is less to leak.
+  function pruneArchive() {
+    var cutoffMs = historyCutoffMs();
+    var before = lists.shared.archive.length;
+    lists.shared.archive = lists.shared.archive.filter(function (trip) {
+      var when = trip.archivedAt || Date.parse(trip.date) || Date.now();
+      return when >= cutoffMs;
+    });
+    return lists.shared.archive.length !== before;
   }
 
   function startNewTrip() {
@@ -1510,6 +1528,7 @@
   var syncChannel = null;
   var syncDebounceTimer = null;
   var applyingRemote = false;
+  var pushPending = false;
 
   function loadSyncConfig() {
     try {
@@ -1550,8 +1569,13 @@
       setSyncStatus('Fyll i URL, anon key och en delningskod.');
       return;
     }
+    if (syncChannel && supabaseClient) {
+      try { supabaseClient.removeChannel(syncChannel); } catch (e) {}
+      syncChannel = null;
+    }
     syncConfig = { url: url, anonKey: anonKey, code: code };
     try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncConfig)); } catch (e) {}
+    updateUpgradeRow();
     updateDashboardLink();
     setSyncStatus('Ansluter…');
     ensureSupabaseLib(function () {
@@ -1924,13 +1948,17 @@
       m.statusP.textContent = 'Hittade ' + code + ', letar upp varan…';
       lookupBarcode(code, function (found) {
         if (openOverlay !== overlay) return;
-        if (found.name) {
+        // A name the family already confirmed goes straight in; one from
+        // Open Food Facts is offered for shortening first.
+        if (found.source === 'saved') {
           addScannedItem(storeName, code, found.name, '');
           return added(found.name, resume);
         }
-        m.statusP.textContent = 'Okänd streckkod (' + code + ').';
+        m.statusP.textContent = found.source === 'off'
+          ? 'Hittad: ' + found.name + (found.details ? ' (' + found.details + ')' : '') + '. Korta namnet om du vill – appen kommer ihåg det.'
+          : 'Okänd streckkod (' + code + ').';
         unknownWrap.innerHTML = '';
-        var input = el('input', { type: 'text', placeholder: 'Vad är det för vara?' });
+        var input = el('input', { type: 'text', value: found.name, placeholder: 'Vad är det för vara?' });
         var saveBtn = el('button', { type: 'button', class: 'modal-save', text: 'Lägg till' });
         var skipBtn = el('button', { type: 'button', class: 'modal-cancel', text: 'Hoppa över' });
         saveBtn.addEventListener('click', function () {
@@ -1961,6 +1989,7 @@
     supabaseClient = null;
     syncConfig = null;
     try { localStorage.removeItem(SYNC_KEY); } catch (e) {}
+    updateUpgradeRow();
     updateDashboardLink();
     setSyncStatus('Ej ansluten.');
   }
@@ -1982,12 +2011,16 @@
     applyingRemote = false;
   }
 
+  /* The lists table can't be read or written directly: everything goes
+     through get_list/save_list, which need the share code. Realtime is a
+     broadcast "ping" on a channel named after the code (it carries no
+     data); whoever hears it fetches the list again. */
   function pullRemote() {
-    if (!supabaseClient || !syncConfig) return;
-    supabaseClient.from('lists').select('data').eq('id', syncConfig.code).maybeSingle()
+    if (!supabaseClient || !syncConfig || pushPending) return;
+    supabaseClient.rpc('get_list', { code: syncConfig.code })
       .then(function (res) {
         if (res.error) { setSyncStatus('Fel vid hämtning: ' + res.error.message); return; }
-        if (res.data && res.data.data) applyRemotePayload(res.data.data);
+        if (res.data) applyRemotePayload(res.data);
         else pushRemote();
         setSyncStatus('Ansluten. Delningskod: ' + syncConfig.code);
       })
@@ -1995,28 +2028,69 @@
   }
 
   function pushRemote() {
-    if (!supabaseClient || !syncConfig) return;
-    supabaseClient.from('lists').upsert({
-      id: syncConfig.code,
-      data: { activeTrip: lists.shared.activeTrip, archive: lists.shared.archive, members: lists.shared.members, barcodes: lists.shared.barcodes },
-      updated_at: new Date().toISOString()
-    }).then(function (res) { if (res.error) setSyncStatus('Fel vid synk: ' + res.error.message); })
-      .catch(function (e) { setSyncStatus('Fel vid synk: ' + e.message); });
+    if (!supabaseClient || !syncConfig) return Promise.resolve(false);
+    pushPending = false;
+    return supabaseClient.rpc('save_list', {
+      code: syncConfig.code,
+      new_data: { activeTrip: lists.shared.activeTrip, archive: lists.shared.archive, members: lists.shared.members, barcodes: lists.shared.barcodes }
+    }).then(function (res) {
+      if (res.error) { setSyncStatus('Fel vid synk: ' + res.error.message); return false; }
+      if (syncChannel) syncChannel.send({ type: 'broadcast', event: 'updated', payload: {} });
+      return true;
+    }).catch(function (e) { setSyncStatus('Fel vid synk: ' + e.message); return false; });
   }
 
   function subscribeRemote() {
     if (!supabaseClient || !syncConfig) return;
     syncChannel = supabaseClient.channel('list-' + syncConfig.code)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'lists', filter: 'id=eq.' + syncConfig.code }, function (payload) {
-        if (!payload.new || !payload.new.data) return;
-        applyRemotePayload(payload.new.data);
-      })
+      .on('broadcast', { event: 'updated' }, function () { pullRemote(); })
       .subscribe();
+  }
+
+  // A phone that was asleep misses pings - catch up when the app is shown.
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') pullRemote();
+  });
+
+  function updateUpgradeRow() {
+    var row = document.getElementById('syncUpgradeRow');
+    if (row) row.style.display = syncConfig && syncConfig.code.length < 24 ? '' : 'none';
+  }
+
+  function generateShareCode() {
+    var alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+    var bytes = new Uint8Array(20);
+    crypto.getRandomValues(bytes);
+    var groups = [];
+    for (var g = 0; g < 5; g++) {
+      var part = '';
+      for (var i = 0; i < 4; i++) part += alphabet[bytes[g * 4 + i] % alphabet.length];
+      groups.push(part);
+    }
+    return 'lista-' + groups.join('-');
+  }
+
+  // Moves the shared list to a new, long share code. Every other device
+  // then needs the new code (QR), and Gustaf's SHARE_CODE must be updated.
+  function upgradeShareCode() {
+    if (!syncConfig || !supabaseClient) return;
+    if (!confirm('Den gemensamma listan flyttas till en ny, lång delningskod. Alla andra telefoner (och Gustaf) behöver sedan den nya koden – visa QR-koden direkt efteråt. Fortsätt?')) return;
+    var newCode = generateShareCode();
+    var oldConfig = syncConfig;
+    syncConfig = { url: oldConfig.url, anonKey: oldConfig.anonKey, code: newCode };
+    pushRemote().then(function (ok) {
+      if (!ok) { syncConfig = oldConfig; return; }
+      connectSync(oldConfig.url, oldConfig.anonKey, newCode);
+      document.getElementById('syncCodeInput').value = newCode;
+      setSyncStatus('Ny delningskod sparad. Visa QR-koden för de andra telefonerna.');
+      showQrModal();
+    });
   }
 
   function scheduleSync() {
     if (!syncConfig || applyingRemote) return;
     clearTimeout(syncDebounceTimer);
+    pushPending = true;
     syncDebounceTimer = setTimeout(function () { pushRemote(); }, 800);
   }
 
@@ -2665,9 +2739,9 @@
   });
 
   document.getElementById('syncGenCodeBtn').addEventListener('click', function () {
-    var code = 'lista-' + Math.random().toString(36).slice(2, 8);
-    document.getElementById('syncCodeInput').value = code;
+    document.getElementById('syncCodeInput').value = generateShareCode();
   });
+  document.getElementById('syncUpgradeBtn').addEventListener('click', upgradeShareCode);
 
   document.getElementById('syncCopyCodeBtn').addEventListener('click', function () {
     var code = document.getElementById('syncCodeInput').value;
@@ -2736,6 +2810,7 @@
     document.getElementById('syncCodeInput').value = syncConfig.code;
     setSyncStatus('Ansluter…');
     updateDashboardLink();
+    updateUpgradeRow();
   }
 
   if ('serviceWorker' in navigator) {

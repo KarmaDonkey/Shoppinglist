@@ -1,4 +1,4 @@
-var CACHE_NAME = 'shoppinglista-v1';
+var CACHE_NAME = 'shoppinglista-v1.24';
 var APP_SHELL = [
   './',
   './index.html',
