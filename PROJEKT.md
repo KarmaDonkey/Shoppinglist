@@ -14,7 +14,7 @@ till varor på Gemensam.
 
 - Repo: `KarmaDonkey/Shoppinglist` (publikt), gren `main`.
 - Live: https://karmadonkey.github.io/Shoppinglist/ via GitHub Pages.
-- Versionen står längst ner på sidan (v1.23 när den här filen skrevs).
+- Versionen står längst ner på sidan (v1.24 när den här filen skrevs).
 
 ## Filer
 

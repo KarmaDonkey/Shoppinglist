@@ -703,7 +703,7 @@
     <button type="submit">Lägg till</button>
   </form>
 
-  <div class="app-version mono">Shoppinglista v1.23</div>
+  <div class="app-version mono">Shoppinglista v1.24</div>
 </div>
 
 <script>
@@ -881,27 +881,9 @@
     store.items.splice(insertAt, 0, item);
   }
 
+  // A fresh list starts empty: no sample stores or items.
   function defaultSharedStores() {
-    var stores = [
-      {
-        id: genId(), name: 'KFC', catOrder: [],
-        items: [{ id: genId(), t: 'Ta KFC', qty: null, cat: guessCategory('Ta KFC'), by: null, d: false }]
-      },
-      {
-        id: genId(), name: 'ICA', catOrder: [],
-        items: [
-          { id: genId(), t: 'Färdig korv stroganoff', qty: null, cat: guessCategory('Färdig korv stroganoff'), by: null, d: false },
-          { id: genId(), t: 'Alpro sojamjölk', qty: null, cat: guessCategory('Alpro sojamjölk'), by: null, d: false },
-          { id: genId(), t: '1 röd stor mjölk', qty: null, cat: guessCategory('1 röd stor mjölk'), by: null, d: false },
-          { id: genId(), t: 'Parmesan i påse', qty: null, cat: guessCategory('Parmesan i påse'), by: null, d: false },
-          { id: genId(), t: 'Vitlök', qty: null, cat: guessCategory('Vitlök'), by: null, d: false },
-          { id: genId(), t: 'Ägg med gulare äggula', qty: null, cat: guessCategory('Ägg med gulare äggula'), by: null, d: false },
-          { id: genId(), t: 'Sweet chili-sås från Pantai (kolla om de har)', qty: null, cat: guessCategory('Sweet chili-sås från Pantai'), by: null, d: false }
-        ]
-      }
-    ];
-    stores.forEach(learnCategoryOrder);
-    return stores;
+    return [];
   }
 
   /* Normalizes a stores array in place: fills in any fields missing from
